@@ -1,6 +1,5 @@
-// Paste your own project's values here.
-// Find them in Supabase: Project Settings -> API
-const SUPABASE_URL = "https://YOUR-PROJECT-REF.supabase.co";
-const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";
+// Supabase project credentials
+const SUPABASE_URL = "https://srpiwvxtvqpwqhvpkqlb.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNycGl3dnh0dnFwd3FodnBrcWxiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgwMjM0NjIsImV4cCI6MjExMzU5OTQ2Mn0.aRJ2T7DMrd2aDpsRukuZnFR4zbYataPp8XPePSus7hc";
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
