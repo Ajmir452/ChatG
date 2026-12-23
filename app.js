@@ -27,27 +27,21 @@ function showWelcome(name,email){
   $('tabs').style.display='none';
   $('footer-note').style.display='none';
   $('w-initial').textContent = (name||email||'U').trim().charAt(0).toUpperCase();
-  $('w-name').textContent = 'Welcome, ' + (name || email.split('@')[0]);
-  $('w-email').textContent = email;
-}
-
-function getUsers(){
-  try{
-    const raw = localStorage.getItem('chatapp_users');
-    return raw ? JSON.parse(raw) : {};
-  }catch(e){ return {}; }
-}
-
-function saveUsers(u){
-  try{ localStorage.setItem('chatapp_users', JSON.stringify(u)); }catch(e){}
+  $('w-name').textContent = 'Welcome, ' + (name || (email ? email.split('@')[0] : ''));
+  $('w-email').textContent = email || '';
 }
 
 function validEmail(e){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
 
+function setLoading(btn, loading, label){
+  btn.disabled = loading;
+  btn.textContent = loading ? 'Please wait...' : label;
+}
+
 $('tab-login').addEventListener('click', showLogin);
 $('tab-signup').addEventListener('click', showSignup);
 
-$('signup-btn').addEventListener('click', function(){
+$('signup-btn').addEventListener('click', async function(){
   const name = $('su-name').value.trim();
   const email = $('su-email').value.trim().toLowerCase();
   const pass = $('su-pass').value;
@@ -60,18 +54,29 @@ $('signup-btn').addEventListener('click', function(){
   else if(!validEmail(email)){ $('su-email-err').textContent='Enter a valid email'; ok=false; }
   if(!pass || pass.length<6){ $('su-pass-err').textContent='Use at least 6 characters'; ok=false; }
   if(!ok) return;
-  const users = getUsers();
-  if(users[email]){
-    $('su-email-err').textContent='Account already exists, please log in';
+
+  setLoading($('signup-btn'), true, 'Sign up');
+  const { data, error } = await supabaseClient.auth.signUp({
+    email,
+    password: pass,
+    options: { data: { name } }
+  });
+  setLoading($('signup-btn'), false, 'Sign up');
+
+  if(error){
+    $('su-email-err').textContent = error.message;
     return;
   }
-  users[email] = { name, pass };
-  saveUsers(users);
-  try{ localStorage.setItem('chatapp_current', email); }catch(e){}
-  showWelcome(name, email);
+
+  if(data.session){
+    showWelcome(name, email);
+  } else {
+    $('su-email-err').textContent = 'Check your email to confirm your account, then log in.';
+    showLogin();
+  }
 });
 
-$('login-btn').addEventListener('click', function(){
+$('login-btn').addEventListener('click', async function(){
   const email = $('li-email').value.trim().toLowerCase();
   const pass = $('li-pass').value;
   let ok = true;
@@ -80,29 +85,32 @@ $('login-btn').addEventListener('click', function(){
   if(!email){ $('li-email-err').textContent='Enter your email'; ok=false; }
   if(!pass){ $('li-pass-err').textContent='Enter your password'; ok=false; }
   if(!ok) return;
-  const users = getUsers();
-  const u = users[email];
-  if(!u || u.pass !== pass){
-    $('li-pass-err').textContent='Wrong email or password';
+
+  setLoading($('login-btn'), true, 'Log in');
+  const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password: pass });
+  setLoading($('login-btn'), false, 'Log in');
+
+  if(error){
+    $('li-pass-err').textContent = 'Wrong email or password';
     return;
   }
-  try{ localStorage.setItem('chatapp_current', email); }catch(e){}
-  showWelcome(u.name, email);
+
+  const name = data.user.user_metadata && data.user.user_metadata.name;
+  showWelcome(name, data.user.email);
 });
 
-$('logout-btn').addEventListener('click', function(){
-  try{ localStorage.removeItem('chatapp_current'); }catch(e){}
+$('logout-btn').addEventListener('click', async function(){
+  await supabaseClient.auth.signOut();
   $('li-email').value=''; $('li-pass').value='';
   showLogin();
 });
 
-(function init(){
-  try{
-    const cur = localStorage.getItem('chatapp_current');
-    if(cur){
-      const users = getUsers();
-      if(users[cur]){ showWelcome(users[cur].name, cur); return; }
-    }
-  }catch(e){}
-  showLogin();
+(async function init(){
+  const { data } = await supabaseClient.auth.getSession();
+  if(data.session){
+    const name = data.session.user.user_metadata && data.session.user.user_metadata.name;
+    showWelcome(name, data.session.user.email);
+  } else {
+    showLogin();
+  }
 })();
