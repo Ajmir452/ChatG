@@ -3,15 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ChatG - Login</title>
+<title>ChatG</title>
+<meta name="theme-color" content="#075E54">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="header">
+<div class="header" id="auth-header">
   <div class="logo">💬</div>
   <h1>ChatG</h1>
 </div>
-<div class="container">
+<div class="container" id="auth-screen" style="display:none;">
   <div class="card" id="card">
     <div class="tabs" id="tabs">
       <div class="tab active" id="tab-login">Login</div>
@@ -21,6 +25,7 @@
     <div id="login-view">
       <h2>Welcome back</h2>
       <p class="sub">Log in with your email</p>
+      <p class="info" id="li-info" aria-live="polite"></p>
       <label for="li-email">Email</label>
       <input type="email" id="li-email" placeholder="you@gmail.com" aria-describedby="li-email-err">
       <div class="err" id="li-email-err" aria-live="polite"></div>
@@ -32,11 +37,11 @@
 
     <div id="signup-view" style="display:none;">
       <h2>New account</h2>
-      <p class="sub">Sign up with Gmail</p>
+      <p class="sub">Sign up with your email</p>
       <label for="su-name">Name</label>
       <input type="text" id="su-name" placeholder="Your name" aria-describedby="su-name-err">
       <div class="err" id="su-name-err" aria-live="polite"></div>
-      <label for="su-email">Email (Gmail)</label>
+      <label for="su-email">Email</label>
       <input type="email" id="su-email" placeholder="you@gmail.com" aria-describedby="su-email-err">
       <div class="err" id="su-email-err" aria-live="polite"></div>
       <label for="su-pass">Password</label>
@@ -44,16 +49,29 @@
       <div class="err" id="su-pass-err" aria-live="polite"></div>
       <button class="btn" id="signup-btn">Sign up</button>
     </div>
-
-    <div id="welcome-view" class="welcome" style="display:none;">
-      <div class="big" id="w-initial">A</div>
-      <h2 id="w-name">Welcome!</h2>
-      <p id="w-email"></p>
-      <button class="logout" id="logout-btn">Log out</button>
-    </div>
-
-    <p class="note" id="footer-note">This is a demo — data stays only in this browser, not real Google login.</p>
   </div>
+</div>
+
+<div id="list-screen" class="screen" hidden>
+  <div class="header">
+    <div class="logo">💬</div>
+    <h1>ChatG</h1>
+    <button class="hbtn" id="logout-btn">Log out</button>
+  </div>
+  <div class="search"><input type="search" id="search" placeholder="Search by name" aria-label="Search by name"></div>
+  <div id="user-list" class="user-list"></div>
+</div>
+
+<div id="chat-screen" class="screen" hidden>
+  <div class="header">
+    <button class="hbtn back" id="back-btn" aria-label="Back">←</button>
+    <h1 id="chat-name"></h1>
+  </div>
+  <div id="messages" class="messages" aria-live="polite"></div>
+  <form id="send-form" class="composer">
+    <input type="text" id="msg-input" placeholder="Message" maxlength="2000" autocomplete="off" aria-label="Message">
+    <button type="submit" id="send-btn" aria-label="Send">➤</button>
+  </form>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
