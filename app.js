@@ -174,7 +174,7 @@ async function loadPeople(){
     db.from('messages').select('*').order('created_at', { ascending: false }).limit(300),   // RLS: only my chats
     db.from('cleared_chats').select('chat_key, cleared_at')
   ]);
-  const error = p.error || g.error || mem.error || m.error || c.error;
+  const error = p.error || g.error || mem.error || m.error;
   if(error){ if(!people.length) listNote('Could not load chats: ' + error.message); return; }
   p.data.forEach(u => { u.key = u.id; names.set(u.id, u.name || 'User'); });
   const mine = p.data.find(u => u.id === me.id) || {};
@@ -188,7 +188,7 @@ async function loadPeople(){
   people = [...p.data.filter(u => u.id !== me.id), ...groups];
   const byKey = new Map(people.map(u => [u.key, u]));
   cleared.clear();
-  c.data.forEach(r => cleared.set(r.chat_key, Date.parse(r.cleared_at)));
+  (c.data || []).forEach(r => cleared.set(r.chat_key, Date.parse(r.cleared_at)));
   for(const msg of m.data){   // newest first
     if(isCleared(msg)) continue;
     const u = byKey.get(chatKey(msg));
