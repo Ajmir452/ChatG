@@ -329,3 +329,37 @@ create policy "Clean my signals" on public.call_signals for delete to authentica
 
 do $$ begin alter publication supabase_realtime add table public.reactions; exception when duplicate_object then null; end $$;
 do $$ begin alter publication supabase_realtime add table public.call_signals; exception when duplicate_object then null; end $$;
+
+-- 20. Delete a chat for myself only (the other side keeps it)
+create table if not exists public.cleared_chats (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  chat_key text not null,
+  cleared_at timestamptz not null default now(),
+  primary key (user_id, chat_key)
+);
+alter table public.cleared_chats enable row level security;
+revoke all on public.cleared_chats from anon, authenticated;
+grant select on public.cleared_chats to authenticated;
+drop policy if exists "My cleared chats" on public.cleared_chats;
+create policy "My cleared chats" on public.cleared_chats for select to authenticated using (user_id = auth.uid());
+
+create or replace function public.clear_chat(p_key text)
+returns void language sql security definer set search_path = '' as $$
+  insert into public.cleared_chats (user_id, chat_key) values (auth.uid(), p_key)
+  on conflict (user_id, chat_key) do update set cleared_at = now();
+$$;
+
+-- 21. Delete my account. Everything linked to it is removed by "on delete cascade".
+create or replace function public.delete_account()
+returns void language sql security definer set search_path = '' as $$
+  delete from auth.users where id = auth.uid();
+$$;
+revoke execute on function public.delete_account() from public, anon;
+grant execute on function public.delete_account() to authenticated;
+
+drop policy if exists "See own avatar files" on storage.objects;
+create policy "See own avatar files" on storage.objects for select to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "Delete own avatar" on storage.objects;
+create policy "Delete own avatar" on storage.objects for delete to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);

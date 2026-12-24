@@ -14,6 +14,8 @@ const names = new Map();     // user id -> name
 const messages = new Map();  // message id -> message in the open chat
 const reacts = new Map();    // message id -> Map(user id -> emoji)
 let replying = null;
+const cleared = new Map();   // chat key -> time I deleted that chat
+const isCleared = m => cleared.has(chatKey(m)) && Date.parse(m.created_at) <= cleared.get(chatKey(m));
 let myAvatar = null;
 const isVoice = p => /\.(webm|mp4|ogg)$/.test(p || '');
 const summary = m => m.deleted ? '🚫 Deleted' : m.image_path ? (isVoice(m.image_path) ? '🎤 Voice' : '📷 Photo') : m.body;
@@ -165,13 +167,14 @@ supabaseClient.auth.onAuthStateChange(event => {
 // ---------- Chat list ----------
 async function loadPeople(){
   const db = supabaseClient;
-  const [p, g, mem, m] = await Promise.all([
+  const [p, g, mem, m, c] = await Promise.all([
     db.from('profiles').select('id, name, last_seen, avatar_path').order('name'),
     db.from('groups').select('id, name'),
     db.from('group_members').select('group_id, user_id, last_read_at'),
-    db.from('messages').select('*').order('created_at', { ascending: false }).limit(300)   // RLS: only my chats
+    db.from('messages').select('*').order('created_at', { ascending: false }).limit(300),   // RLS: only my chats
+    db.from('cleared_chats').select('chat_key, cleared_at')
   ]);
-  const error = p.error || g.error || mem.error || m.error;
+  const error = p.error || g.error || mem.error || m.error || c.error;
   if(error){ if(!people.length) listNote('Could not load chats: ' + error.message); return; }
   p.data.forEach(u => { u.key = u.id; names.set(u.id, u.name || 'User'); });
   const mine = p.data.find(u => u.id === me.id) || {};
@@ -184,7 +187,10 @@ async function loadPeople(){
   });
   people = [...p.data.filter(u => u.id !== me.id), ...groups];
   const byKey = new Map(people.map(u => [u.key, u]));
+  cleared.clear();
+  c.data.forEach(r => cleared.set(r.chat_key, Date.parse(r.cleared_at)));
   for(const msg of m.data){   // newest first
+    if(isCleared(msg)) continue;
     const u = byKey.get(chatKey(msg));
     if(!u) continue;
     if(!u.last) u.last = msg;
@@ -256,6 +262,7 @@ function renderPeople(){
       row.append(meta);
     }
     row.addEventListener('click', () => openChat(u));
+    row.addEventListener('contextmenu', e => { e.preventDefault(); chatMenu(u); });   // long press
     return row;
   }));
 }
@@ -402,6 +409,9 @@ async function loadMessages(){
   if(!peer || peer.key !== other.key) return;
   if(error){ alert('Could not load messages: ' + error.message); return; }
   data.reverse();
+  const visible = data.filter(x => !isCleared(x));
+  data.length = 0;
+  data.push(...visible);
   data.forEach(x => messages.set(x.id, x));   // so that replies can show the quoted text
   if(data.length){
     const r = await supabaseClient.from('reactions').select('*').in('message_id', data.map(x => x.id));
@@ -567,6 +577,59 @@ async function react(m, emoji){
   reacted(row);
 }
 
+// ---------- Delete a chat ----------
+function chatMenu(u){
+  openSheet(item('🗑️ Delete chat: ' + (u.name || 'User'), () => clearChat(u)));
+}
+async function clearChat(u){
+  if(!confirm('Delete this chat for you? The others will still have it. This cannot be undone.')) return;
+  const { error } = await supabaseClient.rpc('clear_chat', { p_key: u.key });
+  if(error){ alert('Could not delete chat: ' + error.message); return; }
+  if(peer && peer.key === u.key) history.back();
+  u.last = null;
+  u.unread = 0;
+  await loadPeople();
+}
+$('menu-btn').addEventListener('click', () => { if(peer) chatMenu(peer); });
+
+// ---------- Delete my account ----------
+// Remove every file under a storage folder
+async function removeFiles(bucket, folder){
+  const store = supabaseClient.storage.from(bucket);
+  for(;;){
+    const { data, error } = await store.list(folder, { limit: 100 });
+    if(error) throw error;
+    const files = data.filter(x => x.id).map(x => `${folder}/${x.name}`);
+    for(const sub of data.filter(x => !x.id)) await removeFiles(bucket, `${folder}/${sub.name}`);
+    if(files.length){
+      const r = await store.remove(files);
+      if(r.error) throw r.error;
+      if(!r.data.length) throw new Error('Could not remove files');
+    }
+    if(data.length < 100) return;
+  }
+}
+
+async function deleteAccount(){
+  const typed = prompt('Your account, messages, photos and voice messages will be deleted for everyone. This cannot be undone.\n\nType DELETE to confirm:');
+  if(typed === null) return;
+  if(typed.trim() !== 'DELETE'){ alert('Not deleted. Type DELETE in capital letters.'); return; }
+  try{
+    await removeFiles('chat-images', me.id);
+    await removeFiles('avatars', me.id);
+    const { error } = await supabaseClient.rpc('delete_account');
+    if(error) throw error;
+  } catch(err){ alert('Could not delete account: ' + err.message); return; }
+  try{
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if(sub) await sub.unsubscribe();
+  } catch(err){ console.warn(err.message); }
+  await supabaseClient.auth.signOut({ scope: 'local' });
+  alert('Your account was deleted');
+  location.reload();
+}
+
 // ---------- Add people to a group ----------
 $('add-btn').addEventListener('click', () => {
   const group = peer;
@@ -591,7 +654,9 @@ $('add-btn').addEventListener('click', () => {
 });
 
 // ---------- Profile picture ----------
-$('my-avatar').addEventListener('click', () => $('avatar-input').click());
+$('my-avatar').addEventListener('click', () => openSheet(
+  item('📷 Change profile picture', () => $('avatar-input').click()),
+  item('🗑️ Delete my account', deleteAccount)));
 $('avatar-input').addEventListener('change', async function(){
   const file = this.files[0];
   this.value = '';
