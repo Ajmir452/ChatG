@@ -363,3 +363,36 @@ create policy "See own avatar files" on storage.objects for select to authentica
 drop policy if exists "Delete own avatar" on storage.objects;
 create policy "Delete own avatar" on storage.objects for delete to authenticated
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- 22. My settings for each chat: pin, archive, mute, mark unread, block
+create table if not exists public.chat_settings (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  chat_key text not null,
+  pinned boolean not null default false,
+  archived_at timestamptz,
+  muted boolean not null default false,
+  marked_unread boolean not null default false,
+  blocked boolean not null default false,
+  primary key (user_id, chat_key)
+);
+alter table public.chat_settings enable row level security;
+revoke all on public.chat_settings from anon, authenticated;
+grant select, insert, update on public.chat_settings to authenticated;
+grant select on public.chat_settings to service_role;
+drop policy if exists "My chat settings" on public.chat_settings;
+create policy "My chat settings" on public.chat_settings for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- true if either of us has blocked the other
+create or replace function public.is_blocked(other uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.chat_settings where blocked and
+    ((user_id = auth.uid() and chat_key = other::text) or (user_id = other and chat_key = auth.uid()::text)));
+$$;
+drop policy if exists "Send as yourself" on public.messages;
+create policy "Send as yourself" on public.messages for insert to authenticated with check (
+  auth.uid() = sender_id and (group_id is null or public.is_member(group_id))
+  and (receiver_id is null or not public.is_blocked(receiver_id)));
+drop policy if exists "Send call signal" on public.call_signals;
+create policy "Send call signal" on public.call_signals for insert to authenticated
+  with check (from_id = auth.uid() and not public.is_blocked(to_id));

@@ -150,3 +150,11 @@ h2{font-size:22px;font-weight:700;margin:0 0 8px;letter-spacing:-.3px;}
 .call-buttons .ok{background:var(--ok);}
 .call-buttons .no{background:var(--danger);}
 #call-mute.muted{background:#fff;color:#14162b;--i:var(--micoff);}
+
+/* Chat menu */
+.sheet::before{content:'';display:block;width:40px;height:4px;margin:-4px auto 12px;border-radius:2px;background:var(--muted);opacity:.5;}
+.sheet .item.with-icon{display:flex;align-items:center;gap:20px;padding:15px 8px;font-size:16px;}
+.sheet .item.with-icon::before{content:'';flex:none;width:23px;height:23px;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat;}
+.sheet .item.danger{color:var(--danger);}
+.archive-row{width:100%;padding:12px 14px;background:none;border:none;border-radius:14px;color:var(--muted);font-size:14px;font-weight:600;text-align:left;}
+.user{-webkit-touch-callout:none;user-select:none;}

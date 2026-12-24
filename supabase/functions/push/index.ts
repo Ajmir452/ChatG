@@ -64,6 +64,11 @@ Deno.serve(async (req) => {
     to = (members ?? []).map((x) => x.user_id);
   }
 
+  // people who muted this chat get no notification
+  const key = m.group_id ? `g-${m.group_id}` : user.id;
+  const { data: muted } = await db.from('chat_settings').select('user_id')
+    .eq('chat_key', key).eq('muted', true).in('user_id', to);
+  to = to.filter((id) => !muted?.some((x) => x.user_id === id));
   const voice = /\.(webm|mp4|ogg)$/.test(m.image_path ?? '');
   await push(db, to, {
     title,
