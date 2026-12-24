@@ -56,6 +56,7 @@
   <div class="header">
     <div class="logo">💬</div>
     <h1>ChatG</h1>
+    <button class="hbtn" id="notify-btn" hidden>🔔 On</button>
     <button class="hbtn" id="logout-btn">Log out</button>
   </div>
   <div class="search"><input type="search" id="search" placeholder="Search by name" aria-label="Search by name"></div>
@@ -65,10 +66,12 @@
 <div id="chat-screen" class="screen" hidden>
   <div class="header">
     <button class="hbtn back" id="back-btn" aria-label="Back">←</button>
-    <h1 id="chat-name"></h1>
+    <div class="title"><h1 id="chat-name"></h1><small id="chat-status"></small></div>
   </div>
   <div id="messages" class="messages" aria-live="polite"></div>
   <form id="send-form" class="composer">
+    <button type="button" id="photo-btn" aria-label="Send photo">📷</button>
+    <input type="file" id="photo-input" accept="image/*" hidden>
     <input type="text" id="msg-input" placeholder="Message" maxlength="2000" autocomplete="off" aria-label="Message">
     <button type="submit" id="send-btn" aria-label="Send">➤</button>
   </form>

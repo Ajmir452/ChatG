@@ -77,3 +77,50 @@ do $$ begin
   alter publication supabase_realtime add table public.messages;
 exception when duplicate_object then null;
 end $$;
+
+-- 7. Last seen (online status)
+alter table public.profiles add column if not exists last_seen timestamptz;
+grant select (last_seen) on public.profiles to authenticated;
+grant update (last_seen) on public.profiles to authenticated;
+
+create or replace function public.ping()
+returns void language sql security invoker set search_path = '' as $$
+  update public.profiles set last_seen = now() where id = auth.uid();
+$$;
+
+-- 8. Unread messages (old messages are marked as read the first time)
+do $$ begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'messages' and column_name = 'read_at') then
+    alter table public.messages add column read_at timestamptz;
+    update public.messages set read_at = created_at;
+  end if;
+end $$;
+grant update (read_at) on public.messages to authenticated;
+drop policy if exists "Mark received as read" on public.messages;
+create policy "Mark received as read" on public.messages for update to authenticated
+  using (auth.uid() = receiver_id) with check (auth.uid() = receiver_id);
+
+-- 9. Photos
+alter table public.messages add column if not exists image_path text;
+alter table public.messages drop constraint if exists messages_body_check;
+alter table public.messages add constraint messages_body_check check (
+  char_length(body) <= 2000 and (char_length(body) > 0 or image_path is not null));
+-- a message can only point to a photo of this same conversation
+alter table public.messages drop constraint if exists messages_image_check;
+alter table public.messages add constraint messages_image_check check (
+  image_path is null or image_path like sender_id::text || '/' || receiver_id::text || '/%');
+
+-- private bucket, file path: sender_id/receiver_id/file.jpg
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('chat-images', 'chat-images', false, 5242880, array['image/jpeg'])
+on conflict (id) do nothing;
+
+drop policy if exists "Upload own chat images" on storage.objects;
+create policy "Upload own chat images" on storage.objects for insert to authenticated
+  with check (bucket_id = 'chat-images' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists "View own chat images" on storage.objects;
+create policy "View own chat images" on storage.objects for select to authenticated
+  using (bucket_id = 'chat-images' and auth.uid()::text in
+         ((storage.foldername(name))[1], (storage.foldername(name))[2]));
