@@ -21,6 +21,11 @@ self.addEventListener('push', e => {
   const d = e.data.json();
   e.waitUntil(self.clients.matchAll({ type: 'window' }).then(list => {
     if (list.some(c => c.visibilityState === 'visible')) return;   // already looking at ChatG
-    return self.registration.showNotification(d.title, { body: d.body, tag: d.tag, renotify: true, icon: 'icon-192.png' });
+    const ringing = d.tag === 'call' && d.ringing;
+    return self.registration.showNotification(d.title, {
+      body: d.body, tag: d.tag, renotify: true, icon: 'icon-192.png',
+      requireInteraction: ringing,   // stays on screen until tapped
+      vibrate: ringing ? [800, 400, 800, 400, 800] : [200]
+    });
   }));
 });

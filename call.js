@@ -2,6 +2,40 @@
 const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] };
 let call = null;   // { id, other, video, pc, stream, pending, offer }
 
+// Ringtone made in code, so no sound file is needed
+let audio = null, ringTimer = null;
+// phones only allow sound after the page has been touched once
+document.addEventListener('pointerdown', () => {
+  audio = audio || new AudioContext();
+  audio.resume();
+});
+function beep(freq, start, length){
+  const osc = audio.createOscillator(), gain = audio.createGain();
+  osc.frequency.value = freq;
+  gain.gain.value = 0.25;
+  osc.connect(gain).connect(audio.destination);
+  osc.start(audio.currentTime + start);
+  osc.stop(audio.currentTime + start + length);
+}
+function startRing(incoming){
+  stopRing();
+  const play = () => {
+    if(incoming && navigator.vibrate) navigator.vibrate([600, 300, 600]);
+    if(!audio || audio.state !== 'running') return;
+    if(incoming) [0, 0.2, 0.4, 0.8, 1.0, 1.2].forEach((t, i) => beep(i % 3 === 1 ? 1047 : 880, t, 0.15));
+    else beep(425, 0, 1);   // caller hears "ringing"
+  };
+  play();
+  ringTimer = setInterval(play, 2500);
+}
+function stopRing(){
+  clearInterval(ringTimer);
+  if(navigator.vibrate) navigator.vibrate(0);
+}
+
+// Ring the other phone's notification; "row" is the offer
+const pushCall = row => supabaseClient.functions.invoke('push', { body: { call: row } });
+
 async function signal(to, id, type, data){
   const res = await supabaseClient.from('call_signals')
     .insert({ call_id: id, from_id: me.id, to_id: to, type, data }).select().single();
@@ -23,12 +57,16 @@ function endCall(tell){
   const c = call;
   call = null;
   clearTimeout(c.timer);
+  clearInterval(c.pushTimer);
+  stopRing();
   if(c.pc) c.pc.close();
   if(c.stream) c.stream.getTracks().forEach(t => t.stop());
   $('remote-video').srcObject = $('local-video').srcObject = null;
   $('call-mute').textContent = '🎙️';
   $('call-screen').hidden = true;
-  if(tell) signal(c.other, c.id, 'end').catch(e => console.warn(e.message));
+  if(tell) signal(c.other, c.id, 'end')
+    .then(() => { if(c.row && !c.answered) pushCall(c.row); })   // turns into "Missed call"
+    .catch(e => console.warn(e.message));
 }
 
 async function connect(c){
@@ -63,7 +101,11 @@ async function startCall(video){
     if(!await connect(c)) return;
     await c.pc.setLocalDescription(await c.pc.createOffer());
     const row = await signal(c.other, c.id, 'offer', { sdp: c.pc.localDescription.sdp, video });
-    supabaseClient.functions.invoke('push', { body: { call: row.id } });
+    if(call !== c) return;
+    c.row = row.id;
+    startRing(false);
+    pushCall(row.id);
+    c.pushTimer = setInterval(() => pushCall(row.id), 5000);   // keep the closed app ringing
     c.timer = setTimeout(() => { if(call === c){ endCall(true); alert('No answer'); } }, 45000);
   } catch(e){ endCall(false); alert('Call failed: ' + e.message); }
 }
@@ -77,12 +119,15 @@ async function onSignal(s){
     const c = call;
     c.timer = setTimeout(() => { if(call === c) endCall(false); }, 45000);
     callUI(s.data.video ? 'Incoming video call' : 'Incoming audio call', true);
-    if(navigator.vibrate) navigator.vibrate([500, 300, 500, 300, 500]);
+    startRing(true);
     return;
   }
   if(!call || call.id !== s.call_id || s.from_id !== call.other) return;
   if(s.type === 'end'){ endCall(false); return; }
   if(s.type === 'answer'){
+    call.answered = true;
+    clearInterval(call.pushTimer);
+    stopRing();
     await call.pc.setRemoteDescription({ type: 'answer', sdp: s.data.sdp });
     callUI('Connecting...');
     await addPending(call);
@@ -97,6 +142,7 @@ $('call-accept').addEventListener('click', async () => {
   const c = call;
   if(!c) return;
   clearTimeout(c.timer);
+  stopRing();
   callUI('Connecting...');
   try{
     if(!await connect(c)) return;

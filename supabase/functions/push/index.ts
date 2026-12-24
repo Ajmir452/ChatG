@@ -9,7 +9,7 @@ const cors = {
 const reply = (text: string, status = 200) => new Response(text, { status, headers: cors });
 
 // deno-lint-ignore no-explicit-any
-async function push(db: any, to: string[], data: { title: string; body: string; tag: string }) {
+async function push(db: any, to: string[], data: { title: string; body: string; tag: string; ringing?: boolean }) {
   webpush.setVapidDetails('https://ajmir452.github.io/ChatG/',
     Deno.env.get('VAPID_PUBLIC_KEY')!, Deno.env.get('VAPID_PRIVATE_KEY')!);
   const payload = JSON.stringify(data);
@@ -17,7 +17,8 @@ async function push(db: any, to: string[], data: { title: string; body: string; 
   // deno-lint-ignore no-explicit-any
   await Promise.all((subs ?? []).map(async (s: any) => {
     try {
-      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload);
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload,
+        { urgency: 'high', TTL: data.ringing ? 30 : 86400 });
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode;
       if (code === 404 || code === 410) await db.from('push_subscriptions').delete().eq('endpoint', s.endpoint);
@@ -39,8 +40,12 @@ Deno.serve(async (req) => {
     if (!s || s.from_id !== user.id || s.type !== 'offer' || Date.now() - Date.parse(s.created_at) > 60000)
       return reply('Ignored');
     const { data: caller } = await db.from('profiles').select('name').eq('id', user.id).single();
-    await push(db, [s.to_id], { title: caller?.name ?? 'ChatG',
-      body: s.data?.video ? '📹 Incoming video call' : '📞 Incoming audio call', tag: 'call' });
+    const { data: done } = await db.from('call_signals').select('type').eq('call_id', s.call_id)
+      .in('type', ['answer', 'end']);
+    if (done?.some((x) => x.type === 'answer')) return reply('Answered');
+    const missed = !!done?.length;
+    await push(db, [s.to_id], { title: caller?.name ?? 'ChatG', tag: 'call', ringing: !missed,
+      body: missed ? '📵 Missed call' : s.data?.video ? '📹 Incoming video call' : '📞 Incoming audio call' });
     return reply('Sent');
   }
   const { data: m } = await db.from('messages').select('*').eq('id', id).maybeSingle();
