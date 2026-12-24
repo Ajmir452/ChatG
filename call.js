@@ -62,7 +62,7 @@ function endCall(tell){
   if(c.pc) c.pc.close();
   if(c.stream) c.stream.getTracks().forEach(t => t.stop());
   $('remote-video').srcObject = $('local-video').srcObject = null;
-  $('call-mute').textContent = '🎙️';
+  $('call-mute').classList.remove('muted');
   $('call-screen').hidden = true;
   if(tell) signal(c.other, c.id, 'end')
     .then(() => { if(c.row && !c.answered) pushCall(c.row); })   // turns into "Missed call"
@@ -157,7 +157,7 @@ $('call-mute').addEventListener('click', () => {
   if(!call || !call.stream) return;
   const track = call.stream.getAudioTracks()[0];
   track.enabled = !track.enabled;
-  $('call-mute').textContent = track.enabled ? '🎙️' : '🔇';
+  $('call-mute').classList.toggle('muted', !track.enabled);
 });
 $('audio-call-btn').addEventListener('click', () => startCall(false));
 $('video-call-btn').addEventListener('click', () => startCall(true));

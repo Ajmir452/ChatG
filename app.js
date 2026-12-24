@@ -26,6 +26,15 @@ function setAvatar(el, path, fallback){
 }
 // "key" names a chat: the other person's id, or g-<group id>
 const chatKey = m => m.group_id ? 'g-' + m.group_id : (m.sender_id === me.id ? m.receiver_id : m.sender_id);
+const clock = d => new Date(d).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
+function dayText(d){
+  const date = new Date(d), yesterday = new Date(Date.now() - 864e5);
+  if(date.toDateString() === new Date().toDateString()) return 'Today';
+  if(date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString([], { day:'numeric', month:'short', year:'numeric' });
+}
+// each person or group keeps its own avatar colour
+const hue = key => [...String(key)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const timeText = d => new Date(d).toLocaleString([], { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' });
 const isOnline = u => !!u.last_seen && Date.now() - new Date(u.last_seen) < 70000;
 
@@ -216,7 +225,8 @@ function renderPeople(){
     row.className = 'user';
     const av = document.createElement('span');
     av.className = 'avatar' + (!u.group && isOnline(u) ? ' online' : '');
-    setAvatar(av, u.avatar_path, u.group ? '👥' : (u.name || 'U').charAt(0).toUpperCase());
+    av.style.setProperty('--h', hue(u.key));
+    setAvatar(av, u.avatar_path, (u.name || 'U').charAt(0).toUpperCase());
     const nm = document.createElement('span');
     nm.className = 'who';
     const title = document.createElement('span');
@@ -229,11 +239,21 @@ function renderPeople(){
       nm.append(last);
     }
     row.append(av, nm);
-    if(u.unread){
-      const dot = document.createElement('span');
-      dot.className = 'dot';
-      dot.textContent = u.unread;
-      row.append(dot);
+    if(u.last){
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      const when = document.createElement('span');
+      const day = dayText(u.last.created_at);
+      when.textContent = day === 'Today' ? clock(u.last.created_at) : day === 'Yesterday' ? day
+        : new Date(u.last.created_at).toLocaleDateString([], { day:'numeric', month:'short' });
+      meta.append(when);
+      if(u.unread){
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.textContent = u.unread;
+        meta.append(dot);
+      }
+      row.append(meta);
     }
     row.addEventListener('click', () => openChat(u));
     return row;
@@ -323,7 +343,7 @@ function addMessage(m){
     t.textContent = m.deleted ? '🚫 This message was deleted' : m.body;
   }
   const time = document.createElement('small');
-  time.textContent = timeText(m.created_at);
+  time.textContent = clock(m.created_at);
   if(m.sender_id === me.id && !m.group_id && !m.deleted){
     const tick = document.createElement('span');
     tick.textContent = m.read_at ? ' ✓✓' : ' ✓';
@@ -342,7 +362,16 @@ function addMessage(m){
     b.addEventListener('contextmenu', e => { e.preventDefault(); messageMenu(m); });
   }
   bubbles.set(m.id, b);
-  if(old){ old.replaceWith(b); return; }
+  if(old){ b.dataset.day = old.dataset.day; old.replaceWith(b); return; }
+  // date label when a new day starts
+  b.dataset.day = new Date(m.created_at).toDateString();
+  const previous = $('messages').lastElementChild;
+  if(!previous || previous.dataset.day !== b.dataset.day){
+    const label = document.createElement('div');
+    label.className = 'day';
+    label.textContent = dayText(m.created_at);
+    $('messages').append(label);
+  }
   $('messages').append(b);
   $('messages').scrollTop = $('messages').scrollHeight;
 }
@@ -404,6 +433,12 @@ function showStatus(){
   else if(!text && peer && isOnline(peer)) text = 'online';
   else if(!text && peer && peer.last_seen) text = 'last seen ' + timeText(peer.last_seen);
   $('chat-status').textContent = text;
+  if(peer){
+    const av = $('chat-avatar');
+    av.className = 'avatar small' + (!peer.group && isOnline(peer) ? ' online' : '');
+    av.style.setProperty('--h', hue(peer.key));
+    setAvatar(av, peer.avatar_path, (peer.name || 'U').charAt(0).toUpperCase());
+  }
 }
 
 function stopTyping(){
