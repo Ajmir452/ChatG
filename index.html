@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <div class="auth" id="auth-screen" style="display:none;">
@@ -53,6 +53,8 @@
   <div class="header">
     <div class="logo">💬</div>
     <h1>ChatG</h1>
+    <button class="avatar me" id="my-avatar" aria-label="Change profile picture"></button>
+    <input type="file" id="avatar-input" accept="image/*" hidden>
     <button class="hbtn" id="notify-btn" hidden>🔔 On</button>
     <button class="hbtn" id="logout-btn">Log out</button>
   </div>
@@ -70,19 +72,39 @@
   <div class="header">
     <button class="hbtn back" id="back-btn" aria-label="Back">←</button>
     <div class="title"><h1 id="chat-name"></h1><small id="chat-status"></small></div>
+    <button class="hbtn" id="audio-call-btn" aria-label="Audio call">📞</button>
+    <button class="hbtn" id="video-call-btn" aria-label="Video call">📹</button>
+    <button class="hbtn" id="add-btn" hidden>Add</button>
     <button class="hbtn" id="leave-btn" hidden>Leave</button>
   </div>
   <div id="messages" class="messages" aria-live="polite"></div>
+  <div id="reply-bar" class="reply-bar" hidden><span id="reply-text"></span><button type="button" id="reply-cancel" aria-label="Cancel reply">✕</button></div>
   <form id="send-form" class="composer">
     <button type="button" id="photo-btn" aria-label="Send photo">📷</button>
     <input type="file" id="photo-input" accept="image/*" hidden>
     <input type="text" id="msg-input" placeholder="Message" maxlength="2000" autocomplete="off" aria-label="Message">
+    <button type="button" id="mic-btn" aria-label="Record voice message">🎤</button>
     <button type="submit" id="send-btn" aria-label="Send">➤</button>
   </form>
 </div>
 
+<div id="sheet" class="overlay" hidden><div class="sheet" id="sheet-body"></div></div>
+
+<div id="call-screen" class="call" hidden>
+  <video id="remote-video" autoplay playsinline></video>
+  <video id="local-video" autoplay playsinline muted></video>
+  <h2 id="call-name"></h2>
+  <p id="call-status" aria-live="polite"></p>
+  <div class="call-buttons">
+    <button id="call-accept" class="ok" aria-label="Accept">📞</button>
+    <button id="call-mute" aria-label="Mute">🎙️</button>
+    <button id="call-end" class="no" aria-label="End call">✖</button>
+  </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="config.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="config.js?v=3"></script>
+<script src="app.js?v=3"></script>
+<script src="call.js?v=3"></script>
 </body>
 </html>

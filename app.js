@@ -11,6 +11,19 @@ let channel = null;
 let pushOn = false;
 const bubbles = new Map();   // message id -> element
 const names = new Map();     // user id -> name
+const messages = new Map();  // message id -> message in the open chat
+const reacts = new Map();    // message id -> Map(user id -> emoji)
+let replying = null;
+let myAvatar = null;
+const isVoice = p => /\.(webm|mp4|ogg)$/.test(p || '');
+const summary = m => m.deleted ? '🚫 Deleted' : m.image_path ? (isVoice(m.image_path) ? '🎤 Voice' : '📷 Photo') : m.body;
+function setAvatar(el, path, fallback){
+  if(!path){ el.textContent = fallback; return; }
+  const img = document.createElement('img');
+  img.alt = '';
+  img.src = supabaseClient.storage.from('avatars').getPublicUrl(path).data.publicUrl;
+  el.replaceChildren(img);
+}
 // "key" names a chat: the other person's id, or g-<group id>
 const chatKey = m => m.group_id ? 'g-' + m.group_id : (m.sender_id === me.id ? m.receiver_id : m.sender_id);
 const timeText = d => new Date(d).toLocaleString([], { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' });
@@ -144,7 +157,7 @@ supabaseClient.auth.onAuthStateChange(event => {
 async function loadPeople(){
   const db = supabaseClient;
   const [p, g, mem, m] = await Promise.all([
-    db.from('profiles').select('id, name, last_seen').neq('id', me.id).order('name'),
+    db.from('profiles').select('id, name, last_seen, avatar_path').order('name'),
     db.from('groups').select('id, name'),
     db.from('group_members').select('group_id, user_id, last_read_at'),
     db.from('messages').select('*').order('created_at', { ascending: false }).limit(300)   // RLS: only my chats
@@ -152,12 +165,15 @@ async function loadPeople(){
   const error = p.error || g.error || mem.error || m.error;
   if(error){ if(!people.length) listNote('Could not load chats: ' + error.message); return; }
   p.data.forEach(u => { u.key = u.id; names.set(u.id, u.name || 'User'); });
+  const mine = p.data.find(u => u.id === me.id) || {};
+  myAvatar = mine.avatar_path;
+  setAvatar($('my-avatar'), myAvatar, (mine.name || 'Me').charAt(0).toUpperCase());
   const groups = g.data.map(x => {
     const members = mem.data.filter(r => r.group_id === x.id);
     return { ...x, key: 'g-' + x.id, group: true, memberIds: members.map(r => r.user_id),
       readAt: Date.parse((members.find(r => r.user_id === me.id) || {}).last_read_at || 0) };
   });
-  people = [...p.data, ...groups];
+  people = [...p.data.filter(u => u.id !== me.id), ...groups];
   const byKey = new Map(people.map(u => [u.key, u]));
   for(const msg of m.data){   // newest first
     const u = byKey.get(chatKey(msg));
@@ -181,7 +197,7 @@ function sortPeople(){
 
 function preview(m){
   const who = m.sender_id === me.id ? 'You: ' : (m.group_id ? (names.get(m.sender_id) || 'User') + ': ' : '');
-  return who + (m.deleted ? '🚫 Deleted' : m.image_path ? '📷 Photo' : m.body);
+  return who + summary(m);
 }
 
 function listNote(text){
@@ -200,7 +216,7 @@ function renderPeople(){
     row.className = 'user';
     const av = document.createElement('span');
     av.className = 'avatar' + (!u.group && isOnline(u) ? ' online' : '');
-    av.textContent = u.group ? '👥' : (u.name || 'U').charAt(0).toUpperCase();
+    setAvatar(av, u.avatar_path, u.group ? '👥' : (u.name || 'U').charAt(0).toUpperCase());
     const nm = document.createElement('span');
     nm.className = 'who';
     const title = document.createElement('span');
@@ -265,7 +281,9 @@ $('leave-btn').addEventListener('click', async () => {
 // ---------- Chat ----------
 // Adds a message, or redraws it if it changed (seen or deleted)
 function addMessage(m){
-  const state = `${!!m.deleted}|${m.read_at || ''}`;
+  messages.set(m.id, m);
+  const rx = [...(reacts.get(m.id) || new Map()).values()].filter(Boolean);
+  const state = `${!!m.deleted}|${m.read_at || ''}|${rx.join('')}`;
   const old = bubbles.get(m.id);
   if(old && old.dataset.state === state) return;
   const b = document.createElement('div');
@@ -277,8 +295,20 @@ function addMessage(m){
     from.textContent = names.get(m.sender_id) || 'User';
     b.append(from);
   }
+  if(m.reply_to && !m.deleted){
+    const quoted = messages.get(m.reply_to);
+    const q = document.createElement('span');
+    q.className = 'quote';
+    q.textContent = quoted ? (names.get(quoted.sender_id) || 'User') + ': ' + summary(quoted) : 'Earlier message';
+    b.append(q);
+  }
   let t;
-  if(m.image_path){
+  if(m.image_path && isVoice(m.image_path)){
+    t = document.createElement('audio');
+    t.controls = true;
+    supabaseClient.storage.from('chat-images').createSignedUrl(m.image_path, 3600)
+      .then(({ data }) => { if(data) t.src = data.signedUrl; });
+  } else if(m.image_path){
     t = document.createElement('img');
     t.alt = 'Photo';
     t.onload = () => { $('messages').scrollTop = $('messages').scrollHeight; };
@@ -301,9 +331,15 @@ function addMessage(m){
     time.append(tick);
   }
   b.append(t, time);
-  if(m.sender_id === me.id && !m.deleted){
+  if(rx.length && !m.deleted){
+    const r = document.createElement('span');
+    r.className = 'reacts';
+    r.textContent = [...new Set(rx)].join('') + (rx.length > 1 ? ' ' + rx.length : '');
+    b.append(r);
+  }
+  if(!m.deleted){
     // long press on a phone, right click on a computer
-    b.addEventListener('contextmenu', e => { e.preventDefault(); removeMessage(m); });
+    b.addEventListener('contextmenu', e => { e.preventDefault(); messageMenu(m); });
   }
   bubbles.set(m.id, b);
   if(old){ old.replaceWith(b); return; }
@@ -336,7 +372,14 @@ async function loadMessages(){
   const { data, error } = await query.order('created_at', { ascending: false }).limit(100);
   if(!peer || peer.key !== other.key) return;
   if(error){ alert('Could not load messages: ' + error.message); return; }
-  data.reverse().forEach(addMessage);
+  data.reverse();
+  data.forEach(x => messages.set(x.id, x));   // so that replies can show the quoted text
+  if(data.length){
+    const r = await supabaseClient.from('reactions').select('*').in('message_id', data.map(x => x.id));
+    if(!peer || peer.key !== other.key) return;
+    (r.data || []).forEach(saveReaction);
+  }
+  data.forEach(addMessage);
   if(data.length) other.last = data[data.length - 1];
   markRead(other);
 }
@@ -373,6 +416,10 @@ function openChat(user){
   peer = user;
   user.unread = 0;
   bubbles.clear();
+  messages.clear();
+  setReply(null);
+  $('audio-call-btn').hidden = $('video-call-btn').hidden = !!user.group;
+  $('add-btn').hidden = !user.group;
   $('messages').replaceChildren();
   $('msg-input').value = '';
   $('chat-name').textContent = user.name || 'User';
@@ -385,6 +432,8 @@ function openChat(user){
 
 function closeChat(){
   if(!me) return;
+  stopRecording(false);
+  $('sheet').hidden = true;
   peer = null;
   screen('list');
   renderPeople();
@@ -407,6 +456,7 @@ $('msg-input').addEventListener('input', async () => {
 // Insert a message row and show it
 async function send(to, fields){
   const target = to.group ? { group_id: to.id } : { receiver_id: to.id };
+  if(replying){ target.reply_to = replying.id; setReply(null); }
   const { data, error } = await supabaseClient
     .from('messages').insert({ sender_id: me.id, ...target, ...fields }).select().single();
   if(error){ alert('Message not sent: ' + error.message); return false; }
@@ -431,11 +481,139 @@ $('send-form').addEventListener('submit', async function(e){
   $('msg-input').focus();
 });
 
+// ---------- Long press menu, reply, reactions ----------
+function item(text, run){
+  const b = document.createElement('button');
+  b.className = 'item';
+  b.textContent = text;
+  b.addEventListener('click', () => { $('sheet').hidden = true; run(); });
+  return b;
+}
+function openSheet(...parts){
+  $('sheet-body').replaceChildren(...parts);
+  $('sheet').hidden = false;
+}
+$('sheet').addEventListener('click', e => { if(e.target === $('sheet')) $('sheet').hidden = true; });
+
+function messageMenu(m){
+  const row = document.createElement('div');
+  row.className = 'emojis';
+  const mine = (reacts.get(m.id) || new Map()).get(me.id);
+  row.append(...['👍','❤️','😂','😮','😢','🙏'].map(e => {
+    const b = item(e, () => react(m, mine === e ? '' : e));
+    b.className = '';
+    return b;
+  }));
+  const parts = [row, item('↩️ Reply', () => { setReply(m); $('msg-input').focus(); })];
+  if(m.sender_id === me.id) parts.push(item('🗑️ Delete for everyone', () => removeMessage(m)));
+  openSheet(...parts);
+}
+
+function setReply(m){
+  replying = m;
+  $('reply-bar').hidden = !m;
+  if(m) $('reply-text').textContent = (names.get(m.sender_id) || 'User') + ': ' + summary(m);
+}
+$('reply-cancel').addEventListener('click', () => setReply(null));
+
+function saveReaction(r){
+  if(!reacts.has(r.message_id)) reacts.set(r.message_id, new Map());
+  reacts.get(r.message_id).set(r.user_id, r.emoji);
+}
+function reacted(r){
+  if(!r || !r.message_id) return;
+  saveReaction(r);
+  if(bubbles.has(r.message_id)) addMessage(messages.get(r.message_id));
+}
+async function react(m, emoji){
+  const row = { message_id: m.id, user_id: me.id, emoji };
+  const { error } = await supabaseClient.from('reactions').upsert(row);
+  if(error){ alert('Could not react: ' + error.message); return; }
+  reacted(row);
+}
+
+// ---------- Add people to a group ----------
+$('add-btn').addEventListener('click', () => {
+  const group = peer;
+  const others = people.filter(u => !u.group && !group.memberIds.includes(u.id));
+  if(!others.length){ alert('Everyone is already in this group'); return; }
+  const boxes = others.map(u => {
+    const label = document.createElement('label');
+    label.className = 'item';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = u.id;
+    label.append(box, u.name || 'User');
+    return label;
+  });
+  const ok = item('➕ Add selected', async () => {
+    const ids = boxes.map(l => l.firstChild).filter(x => x.checked).map(x => x.value);
+    if(!ids.length) return;
+    const { error } = await supabaseClient.rpc('add_members', { gid: group.id, member_ids: ids });
+    if(error) alert(error.message); else loadPeople();
+  });
+  openSheet(...boxes, ok);
+});
+
+// ---------- Profile picture ----------
+$('my-avatar').addEventListener('click', () => $('avatar-input').click());
+$('avatar-input').addEventListener('change', async function(){
+  const file = this.files[0];
+  this.value = '';
+  if(!file) return;
+  try{
+    const path = `${me.id}/${Date.now()}.jpg`;
+    const up = await supabaseClient.storage.from('avatars').upload(path, await shrink(file, 400), { contentType: 'image/jpeg' });
+    if(up.error) throw up.error;
+    const { error } = await supabaseClient.from('profiles').update({ avatar_path: path }).eq('id', me.id);
+    if(error) throw error;
+    await loadPeople();
+  } catch(err){ alert('Picture not saved: ' + err.message); }
+});
+
+// ---------- Voice messages ----------
+let recorder = null;
+function stopRecording(keep){
+  if(!recorder) return;
+  recorder.keep = keep;
+  if(recorder.state !== 'inactive') recorder.stop();
+  recorder = null;
+}
+$('mic-btn').addEventListener('click', async () => {
+  if(recorder){ stopRecording(true); return; }   // second tap sends
+  const to = peer;
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const type = ['audio/webm', 'audio/mp4', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(stream, { mimeType: type });
+    const chunks = [];
+    const limit = setTimeout(() => stopRecording(true), 120000);
+    rec.ondataavailable = e => chunks.push(e.data);
+    rec.onstop = async () => {
+      clearTimeout(limit);
+      stream.getTracks().forEach(t => t.stop());
+      $('mic-btn').textContent = '🎤';
+      $('mic-btn').classList.remove('recording');
+      if(!rec.keep) return;
+      const path = `${me.id}/${to.key}/${Date.now()}.${type.split('/')[1]}`;
+      const { error } = await supabaseClient.storage.from('chat-images')
+        .upload(path, new Blob(chunks, { type }), { contentType: type });
+      if(error){ alert('Voice not sent: ' + error.message); return; }
+      await send(to, { body: '', image_path: path });
+    };
+    if(!peer || peer.key !== to.key){ stream.getTracks().forEach(t => t.stop()); return; }
+    recorder = rec;
+    rec.start();
+    $('mic-btn').textContent = '⏹';
+    $('mic-btn').classList.add('recording');
+  } catch(err){ alert('Microphone not available: ' + err.message); }
+});
+
 // ---------- Photos ----------
 // Shrink before upload to save mobile data
-async function shrink(file){
+async function shrink(file, max = 1280){
   const img = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+  const scale = Math.min(1, max / Math.max(img.width, img.height));
   const c = document.createElement('canvas');
   c.width = Math.round(img.width * scale);
   c.height = Math.round(img.height * scale);
@@ -500,7 +678,7 @@ async function notify(u, m){
   if(pushOn || !('Notification' in window) || Notification.permission !== 'granted') return;
   const reg = await navigator.serviceWorker.ready;
   reg.showNotification(u.name || 'User', {
-    body: m.image_path ? '📷 Photo' : m.body, icon: 'icon-192.png', tag: u.key, renotify: true
+    body: summary(m), icon: 'icon-192.png', tag: u.key, renotify: true
   });
 }
 
@@ -536,6 +714,9 @@ function listen(){
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, ({ new: m }) => received(m))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, ({ new: m }) => updated(m))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'typing' }, typed)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'reactions' }, ({ new: r }) => reacted(r))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'call_signals', filter: `to_id=eq.${me.id}` },
+      ({ new: s }) => onSignal(s))
     .subscribe();
 }
 
@@ -550,7 +731,7 @@ function enter(user){
   me = user;
   screen('list');
   listNote('Loading...');
-  loadPeople();
+  loadPeople().then(checkRinging);
   listen();
   showNotifyButton();
   subscribePush();
@@ -582,13 +763,14 @@ $('logout-btn').addEventListener('click', async function(){
 document.addEventListener('visibilitychange', () => {
   if(document.visibilityState !== 'visible' || !me) return;
   ping();
-  loadPeople();
+  loadPeople().then(checkRinging);
   if(peer) loadMessages();
 });
 
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
-(async function init(){
+// wait until call.js has loaded too
+document.addEventListener('DOMContentLoaded', async function init(){
   const { data } = await supabaseClient.auth.getSession();
   if(data.session && recovering) showReset();
   else if(data.session) enter(data.session.user);
@@ -597,4 +779,4 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
     if(fromEmail.get('error_code'))
       $('li-info').textContent = 'That email link has expired. Ask for a new one.';
   }
-})();
+});

@@ -258,3 +258,76 @@ returns void language sql security definer set search_path = '' as $$
   values (p_endpoint, auth.uid(), p_p256dh, p_auth)
   on conflict (endpoint) do update set user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth;
 $$;
+
+-- 14. Profile pictures (public bucket: anyone who has the link can see the picture)
+alter table public.profiles add column if not exists avatar_path text;
+alter table public.profiles drop constraint if exists profiles_avatar_check;
+alter table public.profiles add constraint profiles_avatar_check check (avatar_path is null or avatar_path like id::text || '/%');
+grant select (avatar_path) on public.profiles to authenticated;
+grant update (avatar_path) on public.profiles to authenticated;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('avatars', 'avatars', true, 2097152, array['image/jpeg']) on conflict (id) do nothing;
+drop policy if exists "Upload own avatar" on storage.objects;
+create policy "Upload own avatar" on storage.objects for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- 15. Voice messages use the same private bucket as photos
+update storage.buckets set allowed_mime_types = array['image/jpeg','audio/webm','audio/mp4','audio/ogg'] where id = 'chat-images';
+
+-- 16. Reply
+alter table public.messages add column if not exists reply_to bigint references public.messages(id) on delete set null;
+
+-- 17. Reactions (empty emoji = removed)
+create table if not exists public.reactions (
+  message_id bigint not null references public.messages(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  emoji text not null check (char_length(emoji) <= 8),
+  primary key (message_id, user_id)
+);
+alter table public.reactions enable row level security;
+revoke all on public.reactions from anon, authenticated;
+grant select, insert, update on public.reactions to authenticated;
+drop policy if exists "See reactions" on public.reactions;
+create policy "See reactions" on public.reactions for select to authenticated
+  using (exists (select 1 from public.messages m where m.id = message_id));
+drop policy if exists "React" on public.reactions;
+create policy "React" on public.reactions for insert to authenticated
+  with check (user_id = auth.uid() and exists (select 1 from public.messages m where m.id = message_id));
+drop policy if exists "Change reaction" on public.reactions;
+create policy "Change reaction" on public.reactions for update to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid() and exists (select 1 from public.messages m where m.id = message_id));
+
+-- 18. Add people to a group (any member can)
+create or replace function public.add_members(gid bigint, member_ids uuid[])
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_member(gid) then raise exception 'Not a member of this group'; end if;
+  insert into public.group_members (group_id, user_id)
+  select gid, p.id from public.profiles p where p.id = any(member_ids)
+  on conflict do nothing;
+end $$;
+
+-- 19. Call setup messages between two phones
+create table if not exists public.call_signals (
+  id bigint generated always as identity primary key,
+  call_id uuid not null,
+  from_id uuid not null references public.profiles(id) on delete cascade,
+  to_id uuid not null references public.profiles(id) on delete cascade,
+  type text not null check (type in ('offer','answer','ice','end')),
+  data jsonb,
+  created_at timestamptz not null default now()
+);
+alter table public.call_signals enable row level security;
+revoke all on public.call_signals from anon, authenticated;
+grant select, insert, delete on public.call_signals to authenticated;
+grant select on public.call_signals to service_role;
+drop policy if exists "See my calls" on public.call_signals;
+create policy "See my calls" on public.call_signals for select to authenticated using (auth.uid() in (from_id, to_id));
+drop policy if exists "Send call signal" on public.call_signals;
+create policy "Send call signal" on public.call_signals for insert to authenticated with check (from_id = auth.uid());
+drop policy if exists "Clean my signals" on public.call_signals;
+create policy "Clean my signals" on public.call_signals for delete to authenticated using (from_id = auth.uid());
+
+do $$ begin alter publication supabase_realtime add table public.reactions; exception when duplicate_object then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.call_signals; exception when duplicate_object then null; end $$;

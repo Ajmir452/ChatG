@@ -8,6 +8,24 @@ const cors = {
 };
 const reply = (text: string, status = 200) => new Response(text, { status, headers: cors });
 
+// deno-lint-ignore no-explicit-any
+async function push(db: any, to: string[], data: { title: string; body: string; tag: string }) {
+  webpush.setVapidDetails('https://ajmir452.github.io/ChatG/',
+    Deno.env.get('VAPID_PUBLIC_KEY')!, Deno.env.get('VAPID_PRIVATE_KEY')!);
+  const payload = JSON.stringify(data);
+  const { data: subs } = await db.from('push_subscriptions').select('*').in('user_id', to);
+  // deno-lint-ignore no-explicit-any
+  await Promise.all((subs ?? []).map(async (s: any) => {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload);
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) await db.from('push_subscriptions').delete().eq('endpoint', s.endpoint);
+      else console.error(e);
+    }
+  }));
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return reply('ok');
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -15,7 +33,16 @@ Deno.serve(async (req) => {
   const { data: { user } } = await db.auth.getUser(token);
   if (!user) return reply('Not logged in', 401);
 
-  const { id } = await req.json();
+  const { id, call } = await req.json();
+  if (call) {   // someone is calling
+    const { data: s } = await db.from('call_signals').select('*').eq('id', call).maybeSingle();
+    if (!s || s.from_id !== user.id || s.type !== 'offer' || Date.now() - Date.parse(s.created_at) > 60000)
+      return reply('Ignored');
+    const { data: caller } = await db.from('profiles').select('name').eq('id', user.id).single();
+    await push(db, [s.to_id], { title: caller?.name ?? 'ChatG',
+      body: s.data?.video ? '📹 Incoming video call' : '📞 Incoming audio call', tag: 'call' });
+    return reply('Sent');
+  }
   const { data: m } = await db.from('messages').select('*').eq('id', id).maybeSingle();
   // only the sender, only for a fresh message
   if (!m || m.sender_id !== user.id || m.deleted || Date.now() - Date.parse(m.created_at) > 60000)
@@ -32,23 +59,11 @@ Deno.serve(async (req) => {
     to = (members ?? []).map((x) => x.user_id);
   }
 
-  webpush.setVapidDetails('https://ajmir452.github.io/ChatG/',
-    Deno.env.get('VAPID_PUBLIC_KEY')!, Deno.env.get('VAPID_PRIVATE_KEY')!);
-  const payload = JSON.stringify({
+  const voice = /\.(webm|mp4|ogg)$/.test(m.image_path ?? '');
+  await push(db, to, {
     title,
-    body: m.image_path ? '📷 Photo' : m.body.slice(0, 200),
+    body: m.image_path ? (voice ? '🎤 Voice message' : '📷 Photo') : m.body.slice(0, 200),
     tag: m.group_id ? `g-${m.group_id}` : user.id
   });
-
-  const { data: subs } = await db.from('push_subscriptions').select('*').in('user_id', to);
-  await Promise.all((subs ?? []).map(async (s) => {
-    try {
-      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload);
-    } catch (e) {
-      const code = (e as { statusCode?: number }).statusCode;
-      if (code === 404 || code === 410) await db.from('push_subscriptions').delete().eq('endpoint', s.endpoint);
-      else console.error(e);
-    }
-  }));
   return reply('Sent');
 });
