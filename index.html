@@ -11,26 +11,14 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="header" id="auth-header">
-  <div class="logo">💬</div>
-  <h1>ChatG</h1>
-</div>
-<div class="container" id="auth-screen" style="display:none;">
-  <div class="card" id="card">
-    <div class="tabs" id="tabs">
-      <div class="tab active" id="tab-login">Login</div>
-      <div class="tab" id="tab-signup">Register</div>
-    </div>
-
+<div class="auth" id="auth-screen" style="display:none;">
+  <div class="auth-logo" aria-label="ChatG">💬</div>
+  <div class="auth-body">
     <div id="login-view">
-      <h2>Welcome back</h2>
-      <p class="sub">Log in with your email</p>
       <p class="info" id="li-info" aria-live="polite"></p>
-      <label for="li-email">Email</label>
-      <input type="email" id="li-email" placeholder="you@gmail.com" aria-describedby="li-email-err">
+      <div class="field"><input type="email" id="li-email" placeholder=" " autocomplete="email" aria-describedby="li-email-err"><label for="li-email">Email</label></div>
       <div class="err" id="li-email-err" aria-live="polite"></div>
-      <label for="li-pass">Password</label>
-      <input type="password" id="li-pass" placeholder="••••••••" aria-describedby="li-pass-err">
+      <div class="field"><input type="password" id="li-pass" placeholder=" " autocomplete="current-password" aria-describedby="li-pass-err"><label for="li-pass">Password</label></div>
       <div class="err" id="li-pass-err" aria-live="polite"></div>
       <button class="btn" id="login-btn">Log in</button>
       <button type="button" class="link" id="forgot-btn">Forgot password?</button>
@@ -38,27 +26,26 @@
 
     <div id="reset-view" style="display:none;">
       <h2>New password</h2>
-      <p class="sub">Choose a new password for your account</p>
-      <label for="new-pass">New password</label>
-      <input type="password" id="new-pass" placeholder="At least 6 characters" autocomplete="new-password" aria-describedby="new-pass-err">
+      <div class="field"><input type="password" id="new-pass" placeholder=" " autocomplete="new-password" aria-describedby="new-pass-err"><label for="new-pass">New password (6+ characters)</label></div>
       <div class="err" id="new-pass-err" aria-live="polite"></div>
       <button class="btn" id="reset-btn">Save password</button>
     </div>
 
     <div id="signup-view" style="display:none;">
       <h2>New account</h2>
-      <p class="sub">Sign up with your email</p>
-      <label for="su-name">Name</label>
-      <input type="text" id="su-name" placeholder="Your name" aria-describedby="su-name-err">
+      <div class="field"><input type="text" id="su-name" placeholder=" " autocomplete="name" aria-describedby="su-name-err"><label for="su-name">Name</label></div>
       <div class="err" id="su-name-err" aria-live="polite"></div>
-      <label for="su-email">Email</label>
-      <input type="email" id="su-email" placeholder="you@gmail.com" aria-describedby="su-email-err">
+      <div class="field"><input type="email" id="su-email" placeholder=" " autocomplete="email" aria-describedby="su-email-err"><label for="su-email">Email</label></div>
       <div class="err" id="su-email-err" aria-live="polite"></div>
-      <label for="su-pass">Password</label>
-      <input type="password" id="su-pass" placeholder="At least 6 characters" aria-describedby="su-pass-err">
+      <div class="field"><input type="password" id="su-pass" placeholder=" " autocomplete="new-password" aria-describedby="su-pass-err"><label for="su-pass">Password (6+ characters)</label></div>
       <div class="err" id="su-pass-err" aria-live="polite"></div>
       <button class="btn" id="signup-btn">Sign up</button>
     </div>
+  </div>
+  <div class="auth-foot" id="auth-foot">
+    <button type="button" class="btn outline" id="tab-signup">Create new account</button>
+    <button type="button" class="btn outline" id="tab-login" style="display:none;">I already have an account</button>
+    <div class="brand">ChatG</div>
   </div>
 </div>
 

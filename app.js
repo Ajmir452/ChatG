@@ -17,7 +17,6 @@ const timeText = d => new Date(d).toLocaleString([], { day:'numeric', month:'sho
 const isOnline = u => !!u.last_seen && Date.now() - new Date(u.last_seen) < 70000;
 
 function screen(name){
-  $('auth-header').style.display = name==='auth' ? 'flex' : 'none';
   $('auth-screen').style.display = name==='auth' ? 'flex' : 'none';
   $('list-screen').hidden = name!=='list';
   $('chat-screen').hidden = name!=='chat';
@@ -26,8 +25,8 @@ function screen(name){
 function showTab(tab){
   $('login-view').style.display = tab==='login' ? 'block' : 'none';
   $('signup-view').style.display = tab==='signup' ? 'block' : 'none';
-  $('tab-login').classList.toggle('active', tab==='login');
-  $('tab-signup').classList.toggle('active', tab==='signup');
+  $('tab-signup').style.display = tab==='login' ? 'block' : 'none';
+  $('tab-login').style.display = tab==='signup' ? 'block' : 'none';
 }
 
 function validEmail(e){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
@@ -103,7 +102,8 @@ $('login-btn').addEventListener('click', async function(){
 function showReset(){
   recovering = true;
   screen('auth');
-  $('tabs').style.display = 'none';
+  $('tab-login').style.display = 'none';
+  $('tab-signup').style.display = 'none';
   $('login-view').style.display = 'none';
   $('signup-view').style.display = 'none';
   $('reset-view').style.display = 'block';
