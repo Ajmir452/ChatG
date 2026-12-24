@@ -1,10 +1,15 @@
 function $(id){return document.getElementById(id);}
 
 let me = null;      // logged-in user
-let peer = null;    // person whose chat is open
-let people = [];
+let peer = null;    // open chat: a person, or a group (group: true)
+let people = [];    // people and groups
 let channel = null;
-const shown = new Set();
+let pushOn = false;
+const bubbles = new Map();   // message id -> element
+const names = new Map();     // user id -> name
+// "key" names a chat: the other person's id, or g-<group id>
+const chatKey = m => m.group_id ? 'g-' + m.group_id : (m.sender_id === me.id ? m.receiver_id : m.sender_id);
+const timeText = d => new Date(d).toLocaleString([], { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' });
 const isOnline = u => !!u.last_seen && Date.now() - new Date(u.last_seen) < 70000;
 
 function screen(name){
@@ -90,27 +95,36 @@ $('login-btn').addEventListener('click', async function(){
   enter(data.user);
 });
 
-// ---------- People list ----------
+// ---------- Chat list ----------
 async function loadPeople(){
-  const [p, m] = await Promise.all([
-    supabaseClient.from('profiles').select('id, name, last_seen').neq('id', me.id).order('name'),
-    supabaseClient.from('messages').select('*')
-      .or(`sender_id.eq.${me.id},receiver_id.eq.${me.id}`)
-      .order('created_at', { ascending: false }).limit(200)
+  const db = supabaseClient;
+  const [p, g, mem, m] = await Promise.all([
+    db.from('profiles').select('id, name, last_seen').neq('id', me.id).order('name'),
+    db.from('groups').select('id, name'),
+    db.from('group_members').select('group_id, user_id, last_read_at'),
+    db.from('messages').select('*').order('created_at', { ascending: false }).limit(300)   // RLS: only my chats
   ]);
-  const error = p.error || m.error;
-  if(error){ if(!people.length) listNote('Could not load people: ' + error.message); return; }
-  people = p.data;
-  const byId = new Map(people.map(u => [u.id, u]));
+  const error = p.error || g.error || mem.error || m.error;
+  if(error){ if(!people.length) listNote('Could not load chats: ' + error.message); return; }
+  p.data.forEach(u => { u.key = u.id; names.set(u.id, u.name || 'User'); });
+  const groups = g.data.map(x => {
+    const members = mem.data.filter(r => r.group_id === x.id);
+    return { ...x, key: 'g-' + x.id, group: true, memberIds: members.map(r => r.user_id),
+      readAt: Date.parse((members.find(r => r.user_id === me.id) || {}).last_read_at || 0) };
+  });
+  people = [...p.data, ...groups];
+  const byKey = new Map(people.map(u => [u.key, u]));
   for(const msg of m.data){   // newest first
-    const u = byId.get(msg.sender_id === me.id ? msg.receiver_id : msg.sender_id);
+    const u = byKey.get(chatKey(msg));
     if(!u) continue;
     if(!u.last) u.last = msg;
-    if(msg.receiver_id === me.id && !msg.read_at) u.unread = (u.unread || 0) + 1;
+    const unread = msg.sender_id !== me.id && !msg.deleted &&
+      (u.group ? Date.parse(msg.created_at) > u.readAt : !msg.read_at);
+    if(unread) u.unread = (u.unread || 0) + 1;
   }
   sortPeople();
   renderPeople();
-  if(peer){ peer = byId.get(peer.id) || peer; showStatus(); }
+  if(peer){ peer = byKey.get(peer.key) || peer; showStatus(); }
 }
 
 // Recent chats first, then by name
@@ -121,7 +135,8 @@ function sortPeople(){
 }
 
 function preview(m){
-  return (m.sender_id === me.id ? 'You: ' : '') + (m.image_path ? '📷 Photo' : m.body);
+  const who = m.sender_id === me.id ? 'You: ' : (m.group_id ? (names.get(m.sender_id) || 'User') + ': ' : '');
+  return who + (m.deleted ? '🚫 Deleted' : m.image_path ? '📷 Photo' : m.body);
 }
 
 function listNote(text){
@@ -139,8 +154,8 @@ function renderPeople(){
     const row = document.createElement('button');
     row.className = 'user';
     const av = document.createElement('span');
-    av.className = 'avatar' + (isOnline(u) ? ' online' : '');
-    av.textContent = (u.name || 'U').charAt(0).toUpperCase();
+    av.className = 'avatar' + (!u.group && isOnline(u) ? ' online' : '');
+    av.textContent = u.group ? '👥' : (u.name || 'U').charAt(0).toUpperCase();
     const nm = document.createElement('span');
     nm.className = 'who';
     const title = document.createElement('span');
@@ -164,12 +179,55 @@ function renderPeople(){
   }));
 }
 
+// ---------- New group ----------
+$('new-group-btn').addEventListener('click', () => {
+  const form = $('group-form');
+  form.hidden = !form.hidden;
+  if(form.hidden) return;
+  $('group-name').value = '';
+  $('group-people').replaceChildren(...people.filter(u => !u.group).map(u => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = u.id;
+    label.append(box, u.name || 'User');
+    return label;
+  }));
+});
+
+$('group-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const name = $('group-name').value.trim();
+  const ids = [...$('group-people').querySelectorAll('input:checked')].map(b => b.value);
+  if(!name || !ids.length){ alert('Enter a group name and choose at least one person'); return; }
+  $('group-create').disabled = true;
+  const { error } = await supabaseClient.rpc('create_group', { group_name: name, member_ids: ids });
+  $('group-create').disabled = false;
+  if(error){ alert('Could not create group: ' + error.message); return; }
+  $('group-form').hidden = true;
+  loadPeople();
+});
+
+$('leave-btn').addEventListener('click', async () => {
+  if(!peer || !peer.group || !confirm('Leave this group?')) return;
+  const { error } = await supabaseClient.from('group_members').delete()
+    .eq('group_id', peer.id).eq('user_id', me.id);
+  if(error){ alert(error.message); return; }
+  history.back();
+  loadPeople();
+});
+
 // ---------- Chat ----------
+// Adds a message, or redraws it if it changed (seen or deleted)
 function addMessage(m){
-  if(shown.has(m.id)) return;
-  shown.add(m.id);
   const b = document.createElement('div');
-  b.className = 'bubble ' + (m.sender_id === me.id ? 'mine' : 'theirs');
+  b.className = 'bubble ' + (m.sender_id === me.id ? 'mine' : 'theirs') + (m.deleted ? ' gone' : '');
+  if(m.group_id && m.sender_id !== me.id){
+    const from = document.createElement('span');
+    from.className = 'from';
+    from.textContent = names.get(m.sender_id) || 'User';
+    b.append(from);
+  }
   let t;
   if(m.image_path){
     t = document.createElement('img');
@@ -183,22 +241,52 @@ function addMessage(m){
       });
   } else {
     t = document.createElement('span');
-    t.textContent = m.body;
+    t.textContent = m.deleted ? '🚫 This message was deleted' : m.body;
   }
   const time = document.createElement('small');
-  time.textContent = new Date(m.created_at).toLocaleString([], { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' });
+  time.textContent = timeText(m.created_at);
+  if(m.sender_id === me.id && !m.group_id && !m.deleted){
+    const tick = document.createElement('span');
+    tick.textContent = m.read_at ? ' ✓✓' : ' ✓';
+    if(m.read_at) tick.className = 'seen';
+    time.append(tick);
+  }
   b.append(t, time);
+  if(m.sender_id === me.id && !m.deleted){
+    // long press on a phone, right click on a computer
+    b.addEventListener('contextmenu', e => { e.preventDefault(); removeMessage(m); });
+  }
+  const old = bubbles.get(m.id);
+  bubbles.set(m.id, b);
+  if(old){ old.replaceWith(b); return; }
   $('messages').append(b);
   $('messages').scrollTop = $('messages').scrollHeight;
 }
 
+async function removeMessage(m){
+  if(!confirm('Delete this message for everyone?')) return;
+  if(m.image_path){
+    const { error } = await supabaseClient.storage.from('chat-images').remove([m.image_path]);
+    if(error){ alert('Could not delete photo: ' + error.message); return; }
+  }
+  const { error } = await supabaseClient.rpc('delete_message', { mid: m.id });
+  if(error){ alert('Could not delete: ' + error.message); return; }
+  updated({ ...m, deleted: true, body: '', image_path: null });
+}
+
+function updated(m){
+  if(bubbles.has(m.id)) addMessage(m);
+  const u = people.find(p => p.key === chatKey(m));
+  if(u && u.last && u.last.id === m.id){ u.last = m; renderPeople(); }
+}
+
 async function loadMessages(){
   const other = peer;
-  const { data, error } = await supabaseClient
-    .from('messages').select('*')
-    .or(`and(sender_id.eq.${me.id},receiver_id.eq.${other.id}),and(sender_id.eq.${other.id},receiver_id.eq.${me.id})`)
-    .order('created_at', { ascending: false }).limit(100);
-  if(peer !== other) return;
+  let query = supabaseClient.from('messages').select('*');
+  query = other.group ? query.eq('group_id', other.id)
+    : query.or(`and(sender_id.eq.${me.id},receiver_id.eq.${other.id}),and(sender_id.eq.${other.id},receiver_id.eq.${me.id})`);
+  const { data, error } = await query.order('created_at', { ascending: false }).limit(100);
+  if(!peer || peer.key !== other.key) return;
   if(error){ alert('Could not load messages: ' + error.message); return; }
   data.reverse().forEach(addMessage);
   markRead(other);
@@ -207,29 +295,40 @@ async function loadMessages(){
 async function markRead(u){
   if(document.visibilityState !== 'visible') return;
   u.unread = 0;
-  const { error } = await supabaseClient.from('messages')
-    .update({ read_at: new Date().toISOString() })
-    .eq('sender_id', u.id).eq('receiver_id', me.id).is('read_at', null);
+  const now = new Date().toISOString();
+  const { error } = u.group
+    ? await supabaseClient.from('group_members').update({ last_read_at: now }).eq('group_id', u.id).eq('user_id', me.id)
+    : await supabaseClient.from('messages').update({ read_at: now })
+        .eq('sender_id', u.id).eq('receiver_id', me.id).is('read_at', null);
   if(error) console.warn(error.message);
 }
 
+let typingText = '', typingTimer;
 function showStatus(){
-  let text = '';
-  if(peer && isOnline(peer)) text = 'online';
-  else if(peer && peer.last_seen) text = 'last seen ' + new Date(peer.last_seen)
-    .toLocaleString([], { day:'numeric', month:'short', hour:'numeric', minute:'2-digit' });
+  let text = typingText;
+  if(!text && peer && peer.group)
+    text = ['You', ...peer.memberIds.filter(id => id !== me.id).map(id => names.get(id) || 'User')].join(', ');
+  else if(!text && peer && isOnline(peer)) text = 'online';
+  else if(!text && peer && peer.last_seen) text = 'last seen ' + timeText(peer.last_seen);
   $('chat-status').textContent = text;
+}
+
+function stopTyping(){
+  typingText = '';
+  clearTimeout(typingTimer);
+  showStatus();
 }
 
 function openChat(user){
   peer = user;
   user.unread = 0;
-  shown.clear();
+  bubbles.clear();
   $('messages').replaceChildren();
   $('msg-input').value = '';
   $('chat-name').textContent = user.name || 'User';
+  $('leave-btn').hidden = !user.group;
   screen('chat');
-  showStatus();
+  stopTyping();
   history.pushState({ chat: true }, '');   // phone back button returns to list
   loadMessages();
 }
@@ -245,14 +344,28 @@ window.addEventListener('popstate', closeChat);
 $('back-btn').addEventListener('click', () => history.back());
 $('search').addEventListener('input', renderPeople);
 
+// Tell the other side I am typing, at most once every 2 seconds
+let lastTyping = 0;
+$('msg-input').addEventListener('input', async () => {
+  if(!peer || Date.now() - lastTyping < 2000) return;
+  lastTyping = Date.now();
+  const { error } = await supabaseClient.from('typing')
+    .upsert({ user_id: me.id, to_key: peer.key, at: new Date().toISOString() });
+  if(error) console.warn(error.message);
+});
+
 // Insert a message row and show it
 async function send(to, fields){
+  const target = to.group ? { group_id: to.id } : { receiver_id: to.id };
   const { data, error } = await supabaseClient
-    .from('messages').insert({ sender_id: me.id, receiver_id: to.id, ...fields }).select().single();
+    .from('messages').insert({ sender_id: me.id, ...target, ...fields }).select().single();
   if(error){ alert('Message not sent: ' + error.message); return false; }
   to.last = data;
   sortPeople();
-  if(peer && peer.id === to.id) addMessage(data);
+  if(peer && peer.key === to.key) addMessage(data);
+  // push notification; the message is already sent even if this fails
+  supabaseClient.functions.invoke('push', { body: { id: data.id } })
+    .then(({ error }) => { if(error) console.warn(error.message); });
   return true;
 }
 
@@ -264,7 +377,7 @@ $('send-form').addEventListener('submit', async function(e){
   $('send-btn').disabled = true;
   const ok = await send(to, { body });
   $('send-btn').disabled = false;
-  if(ok && peer && peer.id === to.id) $('msg-input').value = '';
+  if(ok && peer && peer.key === to.key) $('msg-input').value = '';
   $('msg-input').focus();
 });
 
@@ -294,7 +407,7 @@ $('photo-input').addEventListener('change', async function(){
   $('photo-btn').textContent = '⏳';
   try{
     const blob = await shrink(file);
-    const path = `${me.id}/${to.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
+    const path = `${me.id}/${to.key}/${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
     const { error } = await supabaseClient.storage.from('chat-images')
       .upload(path, blob, { contentType: 'image/jpeg' });
     if(error) throw error;
@@ -307,7 +420,6 @@ $('photo-input').addEventListener('change', async function(){
 });
 
 // ---------- Notifications ----------
-// These work while ChatG is open or in the background, not after it is closed.
 function showNotifyButton(){
   $('notify-btn').hidden = !('Notification' in window && 'serviceWorker' in navigator
     && Notification.permission === 'default');
@@ -315,35 +427,65 @@ function showNotifyButton(){
 $('notify-btn').addEventListener('click', async () => {
   await Notification.requestPermission();
   showNotifyButton();
+  subscribePush();
 });
 
+// Register this browser so messages arrive even when ChatG is closed
+async function subscribePush(){
+  if(!('Notification' in window) || Notification.permission !== 'granted' || !('PushManager' in window)) return;
+  try{
+    const reg = await navigator.serviceWorker.ready;
+    const key = Uint8Array.from(atob(VAPID_PUBLIC_KEY.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
+    const sub = await reg.pushManager.getSubscription()
+      || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const j = sub.toJSON();
+    const { error } = await supabaseClient.rpc('save_subscription',
+      { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+    if(error) throw error;
+    pushOn = true;
+  } catch(err){ console.warn('Push not available: ' + err.message); }
+}
+
 async function notify(u, m){
-  if(!('Notification' in window) || Notification.permission !== 'granted') return;
+  if(pushOn || !('Notification' in window) || Notification.permission !== 'granted') return;
   const reg = await navigator.serviceWorker.ready;
   reg.showNotification(u.name || 'User', {
-    body: m.image_path ? '📷 Photo' : m.body, icon: 'icon-192.png', tag: m.sender_id, renotify: true
+    body: m.image_path ? '📷 Photo' : m.body, icon: 'icon-192.png', tag: u.key, renotify: true
   });
 }
 
 // ---------- Session ----------
+async function received(m){
+  if(m.sender_id === me.id) return;
+  let u = people.find(p => p.key === chatKey(m));
+  const isNew = !u || !names.has(m.sender_id);
+  if(isNew){ await loadPeople(); u = people.find(p => p.key === chatKey(m)); }
+  if(!u) return;
+  u.last = m;
+  if(!u.group) u.last_seen = new Date().toISOString();
+  const open = peer && peer.key === u.key;
+  if(open){ addMessage(m); stopTyping(); markRead(u); }
+  else if(!isNew) u.unread = (u.unread || 0) + 1;   // loadPeople already counted it
+  sortPeople();
+  renderPeople();
+  if(!open || document.visibilityState !== 'visible') notify(u, m);
+}
+
+function typed({ new: t }){
+  if(!t || !peer || t.user_id === me.id) return;
+  const here = peer.group ? t.to_key === peer.key : (t.user_id === peer.id && t.to_key === me.id);
+  if(!here) return;
+  typingText = peer.group ? (names.get(t.user_id) || 'Someone') + ' is typing...' : 'typing...';
+  showStatus();
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(stopTyping, 4000);
+}
+
 function listen(){
   channel = supabaseClient.channel('inbox')
-    .on('postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'messages', filter: `receiver_id=eq.${me.id}` },
-      async ({ new: m }) => {
-        let u = people.find(p => p.id === m.sender_id);
-        const isNew = !u;
-        if(isNew){ await loadPeople(); u = people.find(p => p.id === m.sender_id); }
-        if(!u) return;
-        u.last = m;
-        u.last_seen = new Date().toISOString();
-        const open = peer && peer.id === u.id;
-        if(open){ addMessage(m); showStatus(); markRead(u); }
-        else if(!isNew) u.unread = (u.unread || 0) + 1;   // loadPeople already counted it
-        sortPeople();
-        renderPeople();
-        if(!open || document.visibilityState !== 'visible') notify(u, m);
-      })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, ({ new: m }) => received(m))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, ({ new: m }) => updated(m))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'typing' }, typed)
     .subscribe();
 }
 
@@ -361,6 +503,7 @@ function enter(user){
   loadPeople();
   listen();
   showNotifyButton();
+  subscribePush();
   ping();
   // Keep "online" fresh for me and for others
   setInterval(() => {
@@ -371,6 +514,15 @@ function enter(user){
 }
 
 $('logout-btn').addEventListener('click', async function(){
+  // stop notifications for this account on this phone
+  try{
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if(sub){
+      await supabaseClient.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+      await sub.unsubscribe();
+    }
+  } catch(err){ console.warn(err.message); }
   await supabaseClient.auth.signOut();
   location.reload();
 });

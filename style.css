@@ -169,3 +169,12 @@ input:focus{border-color:var(--wa-light-green);}
 .avatar.online::after{content:'';position:absolute;right:1px;bottom:1px;width:11px;height:11px;border-radius:50%;background:#3ddc61;border:2px solid var(--bg);}
 .bubble img{display:block;width:220px;max-width:100%;min-height:80px;border-radius:8px;}
 .composer input[type=text]{flex:1;min-width:0;}
+.newgroup{margin:0 12px 8px;padding:10px;border:1px dashed var(--border);border-radius:10px;background:transparent;color:var(--text-primary);font-size:14px;cursor:pointer;}
+.group-form{padding:0 12px 12px;max-height:55%;overflow-y:auto;border-bottom:1px solid var(--border);}
+.group-form label{display:flex;gap:10px;align-items:center;font-size:15px;color:var(--text-primary);margin-top:10px;}
+.group-form label input{width:18px;height:18px;}
+.group-form .btn{margin-top:14px;}
+.bubble .from{display:block;font-size:12px;font-weight:700;color:var(--wa-teal);}
+.bubble.gone{font-style:italic;opacity:.6;}
+.bubble small .seen{color:#53bdeb;}
+.mine{-webkit-touch-callout:none;user-select:none;}

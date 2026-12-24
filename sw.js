@@ -17,3 +17,10 @@ self.addEventListener('notificationclick', e => {
   e.waitUntil(self.clients.matchAll({ type: 'window' }).then(list =>
     list[0] ? list[0].focus() : self.clients.openWindow('./')));
 });
+self.addEventListener('push', e => {
+  const d = e.data.json();
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(list => {
+    if (list.some(c => c.visibilityState === 'visible')) return;   // already looking at ChatG
+    return self.registration.showNotification(d.title, { body: d.body, tag: d.tag, renotify: true, icon: 'icon-192.png' });
+  }));
+});

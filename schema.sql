@@ -124,3 +124,137 @@ drop policy if exists "View own chat images" on storage.objects;
 create policy "View own chat images" on storage.objects for select to authenticated
   using (bucket_id = 'chat-images' and auth.uid()::text in
          ((storage.foldername(name))[1], (storage.foldername(name))[2]));
+
+-- 10. Delete for everyone
+alter table public.messages add column if not exists deleted boolean not null default false;
+
+-- 11. Groups
+create table if not exists public.groups (
+  id bigint generated always as identity primary key,
+  name text not null check (char_length(name) between 1 and 50),
+  created_at timestamptz not null default now()
+);
+create table if not exists public.group_members (
+  group_id bigint not null references public.groups(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  last_read_at timestamptz not null default now(),
+  primary key (group_id, user_id)
+);
+
+-- security definer so that the policies below do not call each other forever
+create or replace function public.is_member(gid bigint)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.group_members where group_id = gid and user_id = auth.uid());
+$$;
+
+alter table public.groups enable row level security;
+alter table public.group_members enable row level security;
+revoke all on public.groups, public.group_members from anon, authenticated;
+grant select on public.groups, public.group_members to authenticated;
+grant update (last_read_at) on public.group_members to authenticated;
+grant delete on public.group_members to authenticated;
+
+drop policy if exists "Members see group" on public.groups;
+create policy "Members see group" on public.groups for select to authenticated using (public.is_member(id));
+drop policy if exists "Members see members" on public.group_members;
+create policy "Members see members" on public.group_members for select to authenticated using (public.is_member(group_id));
+drop policy if exists "Mark group read" on public.group_members;
+create policy "Mark group read" on public.group_members for update to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists "Leave group" on public.group_members;
+create policy "Leave group" on public.group_members for delete to authenticated using (user_id = auth.uid());
+
+create or replace function public.create_group(group_name text, member_ids uuid[])
+returns bigint language plpgsql security definer set search_path = '' as $$
+declare gid bigint;
+begin
+  if auth.uid() is null then raise exception 'Not logged in'; end if;
+  insert into public.groups (name) values (trim(group_name)) returning id into gid;
+  insert into public.group_members (group_id, user_id)
+  select gid, p.id from public.profiles p where p.id = auth.uid() or p.id = any(member_ids);
+  return gid;
+end $$;
+
+-- A message goes to one person OR one group
+alter table public.messages alter column receiver_id drop not null;
+alter table public.messages add column if not exists group_id bigint references public.groups(id) on delete cascade;
+alter table public.messages drop constraint if exists messages_target_check;
+alter table public.messages add constraint messages_target_check check ((receiver_id is null) <> (group_id is null));
+alter table public.messages drop constraint if exists messages_body_check;
+alter table public.messages add constraint messages_body_check check (
+  char_length(body) <= 2000 and (char_length(body) > 0 or image_path is not null or deleted));
+alter table public.messages drop constraint if exists messages_image_check;
+alter table public.messages add constraint messages_image_check check (
+  image_path is null or image_path like sender_id::text || '/' || coalesce(receiver_id::text, 'g-' || group_id::text) || '/%');
+
+drop policy if exists "Read own conversations" on public.messages;
+create policy "Read own conversations" on public.messages for select to authenticated
+  using (auth.uid() in (sender_id, receiver_id) or public.is_member(group_id));
+drop policy if exists "Send as yourself" on public.messages;
+create policy "Send as yourself" on public.messages for insert to authenticated
+  with check (auth.uid() = sender_id and (group_id is null or public.is_member(group_id)));
+
+create or replace function public.delete_message(mid bigint)
+returns void language sql security definer set search_path = '' as $$
+  update public.messages set deleted = true, body = '', image_path = null
+  where id = mid and sender_id = auth.uid();
+$$;
+
+drop policy if exists "View own chat images" on storage.objects;
+create policy "View own chat images" on storage.objects for select to authenticated
+  using (bucket_id = 'chat-images' and (
+    auth.uid()::text in ((storage.foldername(name))[1], (storage.foldername(name))[2])
+    or case when (storage.foldername(name))[2] ~ '^g-[0-9]+$'
+            then public.is_member(substr((storage.foldername(name))[2], 3)::bigint) else false end));
+drop policy if exists "Delete own chat images" on storage.objects;
+create policy "Delete own chat images" on storage.objects for delete to authenticated
+  using (bucket_id = 'chat-images' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- 12. Typing indicator ("to_key" is the other person's id, or g-<group id>)
+create table if not exists public.typing (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  to_key text not null,
+  at timestamptz not null default now(),
+  primary key (user_id, to_key)
+);
+alter table public.typing enable row level security;
+revoke all on public.typing from anon, authenticated;
+grant select, insert, update on public.typing to authenticated;
+drop policy if exists "See typing meant for me" on public.typing;
+create policy "See typing meant for me" on public.typing for select to authenticated
+  using (user_id = auth.uid() or to_key = auth.uid()::text
+         or case when to_key ~ '^g-[0-9]+$' then public.is_member(substr(to_key, 3)::bigint) else false end);
+drop policy if exists "Add my typing" on public.typing;
+create policy "Add my typing" on public.typing for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists "Update my typing" on public.typing;
+create policy "Update my typing" on public.typing for update to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+do $$ begin
+  alter publication supabase_realtime add table public.typing;
+exception when duplicate_object then null;
+end $$;
+
+-- 13. Push notification addresses (one per browser)
+create table if not exists public.push_subscriptions (
+  endpoint text primary key check (endpoint like 'https://%'),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  p256dh text not null,
+  auth text not null
+);
+alter table public.push_subscriptions enable row level security;
+revoke all on public.push_subscriptions from anon, authenticated;
+grant select, delete on public.push_subscriptions to authenticated;
+grant all on public.push_subscriptions to service_role;
+grant select on public.messages, public.group_members, public.groups, public.profiles to service_role;
+drop policy if exists "My subscriptions" on public.push_subscriptions;
+create policy "My subscriptions" on public.push_subscriptions for select to authenticated using (user_id = auth.uid());
+drop policy if exists "Remove my subscriptions" on public.push_subscriptions;
+create policy "Remove my subscriptions" on public.push_subscriptions for delete to authenticated using (user_id = auth.uid());
+
+-- a browser that logs into another account moves to that account
+create or replace function public.save_subscription(p_endpoint text, p_p256dh text, p_auth text)
+returns void language sql security definer set search_path = '' as $$
+  insert into public.push_subscriptions (endpoint, user_id, p256dh, auth)
+  values (p_endpoint, auth.uid(), p_p256dh, p_auth)
+  on conflict (endpoint) do update set user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth;
+$$;

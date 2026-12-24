@@ -60,6 +60,12 @@
     <button class="hbtn" id="logout-btn">Log out</button>
   </div>
   <div class="search"><input type="search" id="search" placeholder="Search by name" aria-label="Search by name"></div>
+  <button class="newgroup" id="new-group-btn">👥 New group</button>
+  <form id="group-form" class="group-form" hidden>
+    <input type="text" id="group-name" placeholder="Group name" maxlength="50" aria-label="Group name">
+    <div id="group-people"></div>
+    <button type="submit" class="btn" id="group-create">Create group</button>
+  </form>
   <div id="user-list" class="user-list"></div>
 </div>
 
@@ -67,6 +73,7 @@
   <div class="header">
     <button class="hbtn back" id="back-btn" aria-label="Back">←</button>
     <div class="title"><h1 id="chat-name"></h1><small id="chat-status"></small></div>
+    <button class="hbtn" id="leave-btn" hidden>Leave</button>
   </div>
   <div id="messages" class="messages" aria-live="polite"></div>
   <form id="send-form" class="composer">
