@@ -220,7 +220,11 @@ $('leave-btn').addEventListener('click', async () => {
 // ---------- Chat ----------
 // Adds a message, or redraws it if it changed (seen or deleted)
 function addMessage(m){
+  const state = `${!!m.deleted}|${m.read_at || ''}`;
+  const old = bubbles.get(m.id);
+  if(old && old.dataset.state === state) return;
   const b = document.createElement('div');
+  b.dataset.state = state;
   b.className = 'bubble ' + (m.sender_id === me.id ? 'mine' : 'theirs') + (m.deleted ? ' gone' : '');
   if(m.group_id && m.sender_id !== me.id){
     const from = document.createElement('span');
@@ -256,7 +260,6 @@ function addMessage(m){
     // long press on a phone, right click on a computer
     b.addEventListener('contextmenu', e => { e.preventDefault(); removeMessage(m); });
   }
-  const old = bubbles.get(m.id);
   bubbles.set(m.id, b);
   if(old){ old.replaceWith(b); return; }
   $('messages').append(b);
@@ -289,16 +292,18 @@ async function loadMessages(){
   if(!peer || peer.key !== other.key) return;
   if(error){ alert('Could not load messages: ' + error.message); return; }
   data.reverse().forEach(addMessage);
+  if(data.length) other.last = data[data.length - 1];
   markRead(other);
 }
 
 async function markRead(u){
   if(document.visibilityState !== 'visible') return;
   u.unread = 0;
-  const now = new Date().toISOString();
+  if(u.group && !u.last) return;
   const { error } = u.group
-    ? await supabaseClient.from('group_members').update({ last_read_at: now }).eq('group_id', u.id).eq('user_id', me.id)
-    : await supabaseClient.from('messages').update({ read_at: now })
+    ? await supabaseClient.from('group_members').update({ last_read_at: u.last.created_at })
+        .eq('group_id', u.id).eq('user_id', me.id)
+    : await supabaseClient.from('messages').update({ read_at: new Date().toISOString() })
         .eq('sender_id', u.id).eq('receiver_id', me.id).is('read_at', null);
   if(error) console.warn(error.message);
 }
@@ -510,6 +515,7 @@ function enter(user){
     if(document.visibilityState !== 'visible') return;
     ping();
     loadPeople();
+    if(peer) loadMessages();
   }, 30000);
 }
 
