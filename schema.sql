@@ -103,9 +103,7 @@ create policy "Mark received as read" on public.messages for update to authentic
 
 -- 9. Photos
 alter table public.messages add column if not exists image_path text;
-alter table public.messages drop constraint if exists messages_body_check;
-alter table public.messages add constraint messages_body_check check (
-  char_length(body) <= 2000 and (char_length(body) > 0 or image_path is not null));
+-- (the rule for empty messages is set in section 11)
 -- a message can only point to a photo of this same conversation
 alter table public.messages drop constraint if exists messages_image_check;
 alter table public.messages add constraint messages_image_check check (
