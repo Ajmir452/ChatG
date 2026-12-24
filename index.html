@@ -33,6 +33,16 @@
       <input type="password" id="li-pass" placeholder="••••••••" aria-describedby="li-pass-err">
       <div class="err" id="li-pass-err" aria-live="polite"></div>
       <button class="btn" id="login-btn">Log in</button>
+      <button type="button" class="link" id="forgot-btn">Forgot password?</button>
+    </div>
+
+    <div id="reset-view" style="display:none;">
+      <h2>New password</h2>
+      <p class="sub">Choose a new password for your account</p>
+      <label for="new-pass">New password</label>
+      <input type="password" id="new-pass" placeholder="At least 6 characters" autocomplete="new-password" aria-describedby="new-pass-err">
+      <div class="err" id="new-pass-err" aria-live="polite"></div>
+      <button class="btn" id="reset-btn">Save password</button>
     </div>
 
     <div id="signup-view" style="display:none;">

@@ -1,5 +1,9 @@
 function $(id){return document.getElementById(id);}
 
+// Read the address before Supabase clears it: did we arrive from a reset email?
+const fromEmail = new URLSearchParams(location.hash.slice(1));
+let recovering = fromEmail.get('type') === 'recovery';
+
 let me = null;      // logged-in user
 let peer = null;    // open chat: a person, or a group (group: true)
 let people = [];    // people and groups
@@ -93,6 +97,47 @@ $('login-btn').addEventListener('click', async function(){
 
   $('li-pass').value = '';
   enter(data.user);
+});
+
+// ---------- Forgot password ----------
+function showReset(){
+  recovering = true;
+  screen('auth');
+  $('tabs').style.display = 'none';
+  $('login-view').style.display = 'none';
+  $('signup-view').style.display = 'none';
+  $('reset-view').style.display = 'block';
+}
+
+$('forgot-btn').addEventListener('click', async function(){
+  const email = $('li-email').value.trim().toLowerCase();
+  $('li-email-err').textContent = '';
+  $('li-info').textContent = '';
+  if(!validEmail(email)){ $('li-email-err').textContent = 'Enter your email first'; return; }
+  this.disabled = true;
+  const { error } = await supabaseClient.auth.resetPasswordForEmail(email,
+    { redirectTo: location.origin + location.pathname });
+  this.disabled = false;
+  if(error){ $('li-email-err').textContent = error.message; return; }
+  $('li-info').textContent = 'If this email has an account, a reset link was sent. Check inbox and spam.';
+});
+
+$('reset-btn').addEventListener('click', async function(){
+  const pass = $('new-pass').value;
+  $('new-pass-err').textContent = '';
+  if(pass.length < 6){ $('new-pass-err').textContent = 'Use at least 6 characters'; return; }
+  setLoading(this, true, 'Save password');
+  const { data, error } = await supabaseClient.auth.updateUser({ password: pass });
+  setLoading(this, false, 'Save password');
+  if(error){ $('new-pass-err').textContent = error.message; return; }
+  recovering = false;
+  $('new-pass').value = '';
+  alert('Password changed');
+  enter(data.user);
+});
+
+supabaseClient.auth.onAuthStateChange(event => {
+  if(event === 'PASSWORD_RECOVERY') showReset();
 });
 
 // ---------- Chat list ----------
@@ -545,6 +590,11 @@ if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 
 (async function init(){
   const { data } = await supabaseClient.auth.getSession();
-  if(data.session) enter(data.session.user);
-  else screen('auth');
+  if(data.session && recovering) showReset();
+  else if(data.session) enter(data.session.user);
+  else {
+    screen('auth');
+    if(fromEmail.get('error_code'))
+      $('li-info').textContent = 'That email link has expired. Ask for a new one.';
+  }
 })();

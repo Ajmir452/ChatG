@@ -178,3 +178,4 @@ input:focus{border-color:var(--wa-light-green);}
 .bubble.gone{font-style:italic;opacity:.6;}
 .bubble small .seen{color:#53bdeb;}
 .mine{-webkit-touch-callout:none;user-select:none;}
+.link{display:block;margin:14px auto 0;background:none;border:none;color:var(--wa-light-green);font-size:14px;cursor:pointer;}
